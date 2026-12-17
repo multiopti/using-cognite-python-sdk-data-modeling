@@ -26,6 +26,40 @@ Optix Edge --MQTT--> AWS IoT Core us-east-2 (topic Superenvases/#)
 - **Payload:** `{"Records":[{"TagName":..., "Value": number|null}, ...]}`. Note the capital `R`, and that
   `Value` can be `null`.
 
+## Scheduled jobs (the former Cognite Functions)
+
+The `jobs` container runs `hourly_production_report`, `shift_reconciler` and `production_reports_to_s3` with their
+CDF code unchanged (copied from `../functions/`). `jobs/ming_client` stands in for the CogniteClient:
+
+- datapoints are read from and written to InfluxDB, with a token limited to bucket `superenvases`
+  (`JOBS_INFLUX_TOKEN`);
+- events, assets and time-series metadata live in SQLite, `/data/ming.db` in volume `ming_jobs_data`;
+- the events table has an `origin` column: `cdf_export`, `cdf` (loaded from CDF) or `ec2` (written here).
+
+`jobs/scheduler.py` holds the schedule, in UTC:
+
+| Job | When | Notes |
+| --- | --- | --- |
+| hourly report | minute 2 of every hour | CDF ran at minute 0 |
+| reconciler | 10:15 and 22:15 UTC | 06:15 and 18:15 at the plant |
+| S3 export | every 15 min | |
+
+How to run and change them:
+
+- **Deploy code:** `bash jobs/deploy_jobs.sh` (add `--build` if `Dockerfile` or `requirements.txt` changed).
+- **Run by hand:** `docker exec jobs python /app/run_job.py <job> '{"dry_run": true}'`.
+- **Logs:** `docker logs jobs`.
+- **Turn a job off:** `JOBS_DISABLED=a,b` in `.env`, then `docker compose up -d jobs`.
+- **S3 prefix:** the export writes to `JOBS_S3_PREFIX`. That is `production_hourly_ec2` while comparing.
+  Athena, and so the client's Grafana, only reads `production_hourly/`.
+- **S3 permission:** the S3 export needs the instance role to have `jobs/s3_role_policy.json`.
+- **Seeding the volume** (done once, 2026-12-16):
+  1. `python jobs/load_from_export.py <export dir> data_exports/ming/ming.db` loads the export plus the events CDF
+     changed afterwards. Use `--delta-only` on a file that already has the export.
+  2. Copy the file into an empty `ming_jobs_data` volume, owned by uid 1000.
+- **Phase-3 gate:** `python jobs/compare_events.py --from YYYY-MM-DD [--to ...]`. It compares the EC2's events with
+  CDF's, for shifts both reconcilers have closed.
+
 ## Access
 
 No port is open to the internet except SSH, which is limited to the user's IP in security group

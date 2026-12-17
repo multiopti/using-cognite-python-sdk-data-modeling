@@ -80,10 +80,30 @@ server: use the existing bucket-scoped IAM user keys.
 - [ ] Phase 2 (original scope): EC2 + MING in parallel with CDF; IoT thing/cert/policy (subscribe `Superenvases/#` only);
   load history; daily EBS snapshot + daily InfluxDB backup to S3. Gate: 3 days of equal datapoint
   counts per tag/hour vs CDF.
-- [ ] Phase 3: `influx_client` adapter + cron jobs (S3 export to a test prefix, Excel email to an
-  internal address). Gate: 3 days of identical hourly reports for the 32 machines.
+- [ ] Phase 3: `influx_client` adapter + cron jobs (S3 export to a test prefix). Gate: 3 days of
+  identical hourly reports for the 32 machines.
+  - The shift Excel report is no longer used (user, 2026-12-16), so it is NOT migrated:
+    `shift-excel-report-v2` gets no 06:20/18:20 job, no SES permission on the role, and the Excel
+    file is not loaded from the export.
+  - Decided 2026-12-16: events go in SQLite (not InfluxDB). `timeseries_anomaly_detector` and the
+    Monitor de Anomalías app are NOT migrated. `plant_incident_sync` was never deployed, so it is not migrated either.
+    If it is wanted later, the bridge must also subscribe to `SuperenvasesIncidents/#`.
+  - [x] Built 2026-12-16: `aws_ec2/jobs/` (ming_client adapter, scheduler, runner, loader, compare script) and a
+    `jobs` container. See aws_ec2/README.md "Scheduled jobs".
+    - Checked offline, with the adapter on the EC2's InfluxDB against CDF's events:
+      - day shift 2026-12-16 and night shift 2026-12-15: 384 / 384 identical events each;
+      - tonight's hours, recomputed on both sides with complete data (including hours only ingested live by the
+        EC2): 128 / 128 identical;
+      - S3 files built from SQLite for 2026-12-14..15: 128 / 128 byte-identical to CDF's.
+    - Running on the EC2 since 2026-12-17 02:37 UTC.
+    - S3 export on since 02:48 UTC, to `production_hourly_ec2/`. The role got inline policy
+      `s3-production-hourly-ec2-test` (= `jobs/s3_role_policy.json`, approved by the user). At cutover it also needs
+      `production_hourly/`.
+    - The daily backup now includes `ming.db`.
+  - [ ] Gate: `python aws_ec2/jobs/compare_events.py --from 2026-12-17 --to 2026-12-19`, with 0 differences on
+    reconciled shifts.
 - [ ] Phase 4: Streamlit via `planta_local/run_app.py` with `PLANT_DATA_SOURCE=influx`, behind Caddy.
-- [ ] Phase 5: cutover (S3 real prefix, Excel email from the EC2, turn off the Fusion functions).
+- [ ] Phase 5: cutover (S3 real prefix, turn off the Fusion functions, including `shift-excel-report-v2`).
 - [ ] Phase 6: final delta export, stop the hosted extractor, CDF read-only until the trial ends.
 - **Waiting on the user:**
   - CDF trial end date (and whether Rockwell extends it);

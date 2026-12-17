@@ -38,3 +38,4 @@ data_exports/raw_backup/
 planta_local/logs/
 planta_local/.venv/
 data_exports/cdf_export_*/
+data_exports/ming/

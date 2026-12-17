@@ -61,7 +61,29 @@ services:
       - grafana_data:/var/lib/grafana
     depends_on: [influxdb]
 
+  # The former Cognite Functions (hourly report, shift reconciler, S3 export), run unchanged with ming_client.
+  # Code is mounted from ./jobs (deploy with jobs/deploy_jobs.sh); events/assets/time-series metadata in jobs_data.
+  jobs:
+    build: ./jobs
+    image: ming-jobs:1
+    container_name: jobs
+    restart: unless-stopped
+    environment:
+      INFLUX_URL: http://influxdb:8086
+      INFLUX_ORG: ingedaca
+      INFLUX_BUCKET: superenvases
+      INFLUX_TOKEN: ${JOBS_INFLUX_TOKEN}
+      S3_PREFIX: ${JOBS_S3_PREFIX:-production_hourly_ec2}
+      JOBS_DISABLED: ${JOBS_DISABLED:-}
+    volumes:
+      - ./jobs:/app:ro
+      - jobs_data:/data
+    depends_on: [influxdb]
+
 volumes:
+  jobs_data:
+    external: true      # created and seeded by hand with load_from_export.py's file (see README)
+    name: ming_jobs_data
   mosquitto_data:
   mosquitto_log:
   influxdb_data:
