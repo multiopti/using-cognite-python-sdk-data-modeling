@@ -37,3 +37,4 @@ data_exports/raw_backup/
 # Plant-floor server (planta_local/)
 planta_local/logs/
 planta_local/.venv/
+data_exports/cdf_export_*/

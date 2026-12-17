@@ -1,0 +1,4 @@
+{"Version":"2012-10-17","Statement":[
+ {"Effect":"Allow","Action":"iot:Connect","Resource":"arn:aws:iot:us-east-2:775232977034:client/superenvases-ec2-bridge"},
+ {"Effect":"Allow","Action":"iot:Subscribe","Resource":"arn:aws:iot:us-east-2:775232977034:topicfilter/Superenvases/*"},
+ {"Effect":"Allow","Action":"iot:Receive","Resource":"arn:aws:iot:us-east-2:775232977034:topic/Superenvases/*"}]}
