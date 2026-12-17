@@ -69,8 +69,13 @@ server: use the existing bucket-scoped IAM user keys.
       keep `.env` LF.
     - The `influx` CLI inside the container is the easy way to query.
 - [ ] **Phase 2, remaining:**
-  - Daily EBS snapshot (DLM) + daily InfluxDB backup to S3.
-  - Delete the old `ubuntu_*` volumes.
+  - [x] Backups (2026-12-16):
+    - DLM daily EBS snapshot 08:30 UTC, keep 7 (`policy-007d9a3bcfb25869f`).
+    - `backup_daily.sh`, cron 08:00 UTC: InfluxDB + Node-RED + Grafana to
+      `s3://ingedaca-polar-cdf-export/backups/stack-ming/`, 30-day lifecycle.
+    - Instance role `stack-ming-ec2`, PutObject only.
+    - First run OK, 24 MB. Details in `aws_ec2/README.md`.
+  - [x] Old `ubuntu_*` volumes + an anonymous one deleted 2026-12-16. The old Grafana had no dashboards, only a CDF datasource; everything is still in snapshot `snap-09c9b1622ff185ae9`.
   - Keep the CDF-vs-Influx comparison running for 3 days (the phase gate).
 - [ ] Phase 2 (original scope): EC2 + MING in parallel with CDF; IoT thing/cert/policy (subscribe `Superenvases/#` only);
   load history; daily EBS snapshot + daily InfluxDB backup to S3. Gate: 3 days of equal datapoint

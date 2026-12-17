@@ -51,3 +51,24 @@ Notes:
 - After copying certificates or `mosquitto/`, run `sudo chown -R 1883:1883 certs mosquitto/passwd` (the
   Mosquitto user).
 - Image versions are pinned; change them on purpose, never `:latest`.
+
+## Backups
+
+There are two daily backups:
+
+| What | How | When | Kept |
+| --- | --- | --- | --- |
+| Whole disk (`vol-0423ad3109b821915`, tag `Backup=stack-ming-daily`) | EBS snapshot by DLM policy `policy-007d9a3bcfb25869f` | 08:30 UTC | last 7 |
+| InfluxDB (`influx backup`), Node-RED `/data` (without node_modules), Grafana volume, compose and Mosquitto config | `backup/backup_daily.sh`, from root's cron at 08:00 UTC, log in `/var/log/stack-ming-backup.log` | 08:00 UTC | 30 days in `s3://ingedaca-polar-cdf-export/backups/stack-ming/` (lifecycle rule), 3 on local disk |
+
+The upload uses the instance role `stack-ming-ec2`, not keys. Its only permission is `s3:PutObject` on
+`ingedaca-polar-cdf-export/backups/stack-ming/*`. The instance metadata hop limit is 2, so containers can read the
+role.
+
+**Restore InfluxDB:**
+
+1. Download the tar.gz from S3 and extract it.
+2. Run `docker cp ./influxdb influxdb:/tmp/rs`.
+3. Run `docker exec influxdb influx restore /tmp/rs --full --token <token>`.
+
+**Restore the whole machine:** create a volume from the latest `stack-ming-daily` snapshot and attach it.
