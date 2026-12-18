@@ -80,6 +80,29 @@ services:
       - jobs_data:/data
     depends_on: [influxdb]
 
+  # The Fusion Streamlit apps, unchanged, reading the jobs' SQLite events + InfluxDB (apps/README in ../README.md).
+  # Only on 127.0.0.1: reach them through the SSH tunnel (or a reverse proxy later).
+  apps:
+    build: ./apps
+    image: ming-apps:1
+    container_name: apps
+    restart: unless-stopped
+    environment:
+      INFLUX_URL: http://influxdb:8086
+      INFLUX_ORG: ingedaca
+      INFLUX_BUCKET: superenvases
+      INFLUX_TOKEN: ${APPS_INFLUX_TOKEN}
+      PLANT_REFRESH_S: ${APPS_REFRESH_S:-60}
+    ports:
+      - "127.0.0.1:8501:8501"   # Línea 1 - Vista de Planta
+      - "127.0.0.1:8502:8502"   # Línea 3 - Vista de Planta
+      - "127.0.0.1:8503:8503"   # Reporte de Producción (read-only)
+      - "127.0.0.1:8504:8504"   # Overview
+    volumes:
+      - ./apps/code:/app:ro
+      - jobs_data:/data         # read-write only because SQLite WAL readers need the -shm file; the apps don't write
+    depends_on: [influxdb, jobs]
+
 volumes:
   jobs_data:
     external: true      # created and seeded by hand with load_from_export.py's file (see README)

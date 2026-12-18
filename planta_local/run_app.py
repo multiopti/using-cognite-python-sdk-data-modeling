@@ -15,7 +15,8 @@ Environment (set by planta_server.py):
     PLANT_READ_ONLY     "1" -> apps that allow editing (Reporte de Producción) show read-only
     PLANT_DATA_SOURCE   "nodered" (default): data from the plant's Node-RED, no CDF or internet needed --
                         local_services/<app>/cdf_service.py replaces the app's own cdf_service.py;
-                        "cdf": the apps' own cdf_service.py (needs cognite-sdk/.env and internet)
+                        "cdf": the apps' own cdf_service.py (needs cognite-sdk/.env and internet);
+                        "ming": the apps' own cdf_service.py with local_services/ming/cdf_auth.py (EC2 MING stack)
     PLANT_NODERED_URL   Node-RED base URL for "nodered" (default http://127.0.0.1:1880)
 """
 import ast
@@ -35,8 +36,16 @@ if str(APP_DIR) not in sys.path:
     sys.path.insert(0, str(APP_DIR))
 # Data from the plant's Node-RED: the local cdf_service.py goes AHEAD of the app's own (and nodered_data is importable)
 LOCAL_SERVICE = {"linea1_plant_view": "plant_view", "linea3_plant_view": "plant_view", "streamlit": "reporte"}
-if os.environ.get("PLANT_DATA_SOURCE", "nodered").lower() == "nodered":
+SOURCE = os.environ.get("PLANT_DATA_SOURCE", "nodered").lower()
+if SOURCE == "nodered":
     for p in (Path(__file__).resolve().parent, Path(__file__).resolve().parent / "local_services" / LOCAL_SERVICE[sys.argv[1]]):
+        if str(p) not in sys.path:
+            sys.path.insert(0, str(p))
+elif SOURCE == "ming":
+    # The app's OWN cdf_service.py, but its `from cdf_auth import ...` gets local_services/ming/cdf_auth.py: the
+    # MING client (SQLite events + InfluxDB datapoints). MING_CLIENT_DIR = folder holding the ming_client package.
+    for p in (Path(os.environ.get("MING_CLIENT_DIR", ROOT / "aws_ec2" / "jobs")),
+              Path(__file__).resolve().parent / "local_services" / "ming"):
         if str(p) not in sys.path:
             sys.path.insert(0, str(p))
 os.chdir(ROOT)                                           # cdf_auth's load_dotenv() finds cognite-sdk/.env ("cdf" mode)

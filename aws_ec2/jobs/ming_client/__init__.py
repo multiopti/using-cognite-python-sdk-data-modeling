@@ -44,7 +44,9 @@ from cognite.client.data_classes import (
     TimeSeries,
     TimeSeriesList,
 )
+from cognite.client.data_classes.datapoints import LatestDatapoint, LatestDatapointList
 from cognite.client.exceptions import CogniteNotFoundError
+from cognite.client.utils import ms_to_datetime
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS assets (
@@ -77,7 +79,9 @@ def now_ms() -> int:
 
 def connect(path: str | None = None) -> sqlite3.Connection:
     path = path or os.environ.get("MING_DB", "/data/ming.db")
-    con = sqlite3.connect(path, timeout=60, isolation_level=None)   # autocommit; explicit BEGIN where needed
+    # autocommit (explicit BEGIN where needed); shareable across threads because Streamlit caches one client for all
+    # sessions (st.cache_resource) -- callers serialize use (run_app.py's lock; the jobs are single-threaded)
+    con = sqlite3.connect(path, timeout=60, isolation_level=None, check_same_thread=False)
     con.row_factory = sqlite3.Row
     con.execute("PRAGMA journal_mode=WAL")
     con.execute("PRAGMA busy_timeout=60000")
@@ -354,6 +358,24 @@ class InfluxDB:
             v.append(float(row["_value"]))
         return t, v
 
+    def latest(self, xids: list[str], lookback: str = "-400d") -> dict[str, tuple[int, float]]:
+        """{xid: (ms, value)} of the last point of each series (series with no point in the lookback are left out)."""
+        out = {}
+        for i in range(0, len(xids), 50):
+            chunk = xids[i:i + 50]
+            cond = " or ".join(f"r.xid == {json.dumps(x)}" for x in chunk)
+            flux = (f'from(bucket: {json.dumps(self.bucket)}) |> range(start: {lookback})'
+                    f' |> filter(fn: (r) => r._measurement == "ts" and r._field == "value" and ({cond}))'
+                    f' |> last() |> keep(columns: ["xid", "_time", "_value"])')
+            r = self.s.post(f"{self.url}/api/v2/query", params={"org": self.org}, timeout=120,
+                            json={"query": flux, "dialect": {"header": True, "annotations": [], "delimiter": ","}})
+            r.raise_for_status()
+            for row in csv.DictReader(io.StringIO(r.text)):
+                if row.get("_time"):
+                    dt = datetime.fromisoformat(row["_time"].replace("Z", "+00:00"))
+                    out[row["xid"]] = (int(round(dt.timestamp() * 1000)), float(row["_value"]))
+        return out
+
     def write(self, lines: list[str]):
         for i in range(0, len(lines), 5000):
             r = self.s.post(f"{self.url}/api/v2/write", params={"org": self.org, "bucket": self.bucket,
@@ -416,6 +438,32 @@ class DatapointsAPI:
                           is_string=bool(meta["is_string"]) if meta else False,
                           is_step=bool(meta["is_step"]) if meta else False, type="numeric", timestamp=t, value=v)
 
+    def retrieve_latest(self, id=None, external_id=None, before=None, ignore_unknown_ids=False, **unsupported):
+        """Last datapoint, in the shapes SDK 8 returns: one series -> LatestDatapoint (None if unknown), a list ->
+        LatestDatapointList (unknown ones left out). An empty series gives a LatestDatapoint whose timestamp/value are
+        None. `before` is not implemented."""
+        if id is not None or before is not None or {k for k, v in unsupported.items() if v not in (None, False)}:
+            raise NotImplementedError("ming_client: retrieve_latest supports external_id/ignore_unknown_ids only")
+        single = isinstance(external_id, str)
+        xids = [external_id] if single else list(external_id or [])
+        metas = {x: self._meta(x) for x in xids}
+        missing = [x for x, m in metas.items() if m is None]
+        if missing and not ignore_unknown_ids:
+            _not_found(missing, "externalId")
+        last = self.influx.latest([x for x in xids if metas[x] is not None])
+        items = []
+        for x in xids:
+            m = metas[x]
+            if m is None:
+                continue
+            t, v = (ms_to_datetime(last[x][0]), last[x][1]) if x in last else (None, None)
+            items.append(LatestDatapoint(id=m["id"], external_id=x, is_string=bool(m["is_string"]),
+                                         is_step=bool(m["is_step"]), type="numeric", before=None,
+                                         timestamp=t, value=v))
+        if single:
+            return items[0] if items else None
+        return LatestDatapointList(items)
+
     def insert_multiple(self, datapoints: list):
         lines = []
         for item in datapoints:
@@ -468,3 +516,32 @@ class MingClient:
 
     def close(self):
         self.con.close()
+
+
+class _AsyncProxy:
+    """Wraps an API object so every method becomes `async`; sub-APIs (time_series.data) are wrapped the same way.
+    The sync call runs inline in the coroutine: SQLite and the local InfluxDB answer in milliseconds, and the
+    Streamlit apps already serialize their reruns."""
+
+    def __init__(self, target):
+        self._target = target
+
+    def __getattr__(self, name):
+        attr = getattr(self._target, name)
+        if isinstance(attr, (AssetsAPI, EventsAPI, TimeSeriesAPI, DatapointsAPI)):
+            return _AsyncProxy(attr)
+        if callable(attr):
+            async def call(*args, **kwargs):
+                return attr(*args, **kwargs)
+            return call
+        return attr
+
+
+class AsyncMingClient:
+    """Drop-in for the AsyncCogniteClient calls the Streamlit apps make (read-only use)."""
+
+    def __init__(self, db_path: str | None = None, origin: str = "app", influx_factory=InfluxDB):
+        self._sync = MingClient(db_path, origin=origin, influx_factory=influx_factory)
+        self.assets = _AsyncProxy(self._sync.assets)
+        self.events = _AsyncProxy(self._sync.events)
+        self.time_series = _AsyncProxy(self._sync.time_series)

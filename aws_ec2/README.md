@@ -60,6 +60,25 @@ How to run and change them:
 - **Phase-3 gate:** `python jobs/compare_events.py --from YYYY-MM-DD [--to ...]`. It compares the EC2's events with
   CDF's, for shifts both reconcilers have closed.
 
+## Streamlit apps (the former Fusion apps)
+
+Container `apps` runs the Fusion apps **unchanged** through `planta_local/run_app.py` with
+`PLANT_DATA_SOURCE=ming`: each app's own `cdf_service.py` gets `planta_local/local_services/ming/cdf_auth.py`, whose
+client reads events from the jobs' SQLite file and datapoints from InfluxDB (`jobs/ming_client`, async wrapper).
+All are read-only (`PLANT_READ_ONLY=1`) and re-read their data every `APPS_REFRESH_S` seconds (60).
+
+| Port | App |
+|------|-----|
+| 8501 | Línea 1 - Vista de Planta (`linea1_plant_view`) |
+| 8502 | Línea 3 - Vista de Planta (`linea3_plant_view`) |
+| 8503 | Reporte de Producción (`streamlit`) |
+| 8504 | Overview (`overview_dashboard`) |
+
+- **Deploy:** from `aws_ec2/`, `bash apps/deploy_apps.sh` (code only) or `--build` (requirements changed).
+- **InfluxDB token:** `APPS_INFLUX_TOKEN`, read access to bucket `superenvases` only.
+- **Logs:** `docker logs -f apps`. `apps/launch.py` restarts any app that dies.
+- The ports listen on 127.0.0.1 only (tunnel below). Publishing them (HTTPS behind Caddy) is still pending.
+
 ## Access
 
 No port is open to the internet except SSH, which is limited to the user's IP in security group
@@ -68,6 +87,9 @@ No port is open to the internet except SSH, which is limited to the user's IP in
 ```
 ssh -i ~/.ssh/Stack_MING.pem -L 1880:localhost:1880 -L 3000:localhost:3000 -L 8086:localhost:8086 ubuntu@3.134.200.110
 ```
+
+(add `-L 18501:localhost:8501` ... `-L 18504:localhost:8504` for the Streamlit apps; 185xx locally so they don't
+clash with a local planta_local on 8501-8503.)
 
 then browse http://localhost:1880 (Node-RED), http://localhost:3000 (Grafana, user `admin`) and
 http://localhost:8086 (InfluxDB, user `admin`, org `ingedaca`, bucket `superenvases`).

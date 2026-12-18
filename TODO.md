@@ -100,9 +100,35 @@ server: use the existing bucket-scoped IAM user keys.
       `s3-production-hourly-ec2-test` (= `jobs/s3_role_policy.json`, approved by the user). At cutover it also needs
       `production_hourly/`.
     - The daily backup now includes `ming.db`.
-  - [ ] Gate: `python aws_ec2/jobs/compare_events.py --from 2026-12-17 --to 2026-12-19`, with 0 differences on
+  - **Stop/restart procedure** (the EC2 was stopped 2026-12-17 02:51 UTC and restarted 2026-12-18 01:56 UTC):
+    1. `aws ec2 start-instances --region us-east-2 --instance-ids i-0cae6551cfe9af107`. The Elastic IP stays and the
+       whole stack starts by itself. Check that SSH allows the current IP: the home IP changes; on 2026-12-18 the
+       rule in `sg-07fe2bc41dfecf586` was moved to 72.251.221.41/32.
+    2. Fill the InfluxDB gap from CDF: `python aws_ec2/load_history.py data_exports/cdf_export_20261216_2009
+       --skip-parquet --gap-from <stop UTC> --gap-to <restart UTC>`. IoT Core only queues about 1 hour of messages.
+       Checked on 2026-12-18: the 160 tags matched CDF point for point, except the last minutes, which CDF had not
+       processed yet (its lag).
+    3. Run `shift_reconciler` in the container with `date_str`/`shift_code` for every missed shift; the S3 export
+       picks the changes up by itself.
+  - First real comparison (2026-12-18), shifts 12-16 night and 12-17 day:
+    - events: 768 / 768 identical;
+    - S3 files: 64 / 64 identical (768 rows), apart from `event_last_updated_utc`, which is when each side wrote
+      the event and always differs.
+  - [ ] Gate: `python aws_ec2/jobs/compare_events.py --from 2026-12-17 --to 2026-12-20`, with 0 differences on
     reconciled shifts.
-- [ ] Phase 4: Streamlit via `planta_local/run_app.py` with `PLANT_DATA_SOURCE=influx`, behind Caddy.
+- [ ] Phase 4: Streamlit apps on the EC2.
+  - [x] `PLANT_DATA_SOURCE=ming` in `planta_local/run_app.py`: the apps' own `cdf_service.py` with
+    `local_services/ming/cdf_auth.py` -> `ming_client.AsyncMingClient` (SQLite events + InfluxDB). `retrieve_latest`
+    returns SDK 8's `LatestDatapoint`/`LatestDatapointList`, like CDF.
+  - [x] Data-layer comparison (2026-12-18, each app's loaders, ming vs CDF): Reporte 10/10 shift tables identical,
+    Overview 12-16 night and 12-17 day identical. Only the shift in progress differs (CDF's hourly events are not
+    reconciled yet and lag); heartbeat 1 min newer on the EC2.
+  - [x] Container `apps` (4 apps: 8501 L1, 8502 L3, 8503 Reporte, 8504 Overview; read-only; 127.0.0.1 only;
+    InfluxDB token read-only). All 4 render without errors (AppTest inside the container).
+  - [ ] User checks them through the tunnel (local ports 18501-18504).
+  - [ ] Publish: HTTPS behind Caddy + login. Needs the subdomain, which apps, user list.
+  - [ ] Re-run the line-view comparison once CDF reconciles 12-17 night (after 10:15 UTC 12-18) -- the line views
+    only show the shift in progress.
 - [ ] Phase 5: cutover (S3 real prefix, turn off the Fusion functions, including `shift-excel-report-v2`).
 - [ ] Phase 6: final delta export, stop the hosted extractor, CDF read-only until the trial ends.
 - **Waiting on the user:**
